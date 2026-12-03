@@ -35,7 +35,7 @@ DE 高有效，同步低有效，控制器下降沿输出像素、屏幕上升�
 手册没有完整规定采样边沿；该边沿作为初始适配值，仍需实屏验证。
 如果你的模块改成了 HV 模式，需要重新核对完整同步时序。
 
-本次仅处理显示与背光。GT911/FT5446 触摸是独立 I2C 输入设备，尚未启用。
+触摸为独立 I2C 输入设备，现已增加 FT5446 / GT911 配置，选择方法见末尾。
 
 ## 文件与编译
 
@@ -116,3 +116,95 @@ printf '\033[?25h' > /dev/tty1  # 需要时恢复光标
 
 纯色还支持 white、yellow、cyan、red、blue、black。不传颜色保持原来的彩条行为。
 用纯色检查原绿色/品红交界位置是否仍有黑线；控制台输出仍可能覆盖测试画面。
+
+## 电容触摸（FT5446 / GT911）
+
+`alpha-touch.dtsi` 已接入当前板级 DTS。由于模块有两种控制器，必须与实物匹配。
+已通过实物芯片丝印确认本屏为 **GT911**，默认 `ALPHA_TOUCH_GT911=1`。
+`make dtb` 生成的 `imx6ull-alientek-alpha-v27-emmc.dtb` 已包含 GT911 配置，
+直接使用默认 DTB 即可。另存的 `imx6ull-alientek-alpha-v27-emmc-gt911.dtb`
+也为 GT911；以后重新构建时以默认 DTB 为准。
+若未来更换为 FT5446 模块，将 `ALPHA_TOUCH_GT911` 改为 `0` 后重新执行
+`make dtb`。这不是自动识别，同一 DTB 只生成一种控制器节点，避免争用复位引脚。
+
+| 信号 | 40P 接口 | CPU |
+| --- | --- | --- |
+| SDA | 36 | UART5_RX_DATA / I2C2_SDA |
+| SCL | 38 | UART5_TX_DATA / I2C2_SCL |
+| INT | 39 | GPIO1_IO09 |
+| 触摸 RESET | 35 | SNVS_TAMPER9 / GPIO5_IO09 |
+
+FT5446 使用地址 0x38 和内核 edt-ft5x06 通用五点协议，compatible 使用该驱动
+支持的 `edt,edt-ft5406`；本内核没有 `focaltech,ft5446` 匹配项。
+GT911 使用地址 0x5d，内核 Goodix 驱动通过 INT/RESET 完成地址选择。
+Goodix 的 reset-gpios 使用 ACTIVE_HIGH，是因为本内核驱动直接输出物理电平，
+不是声明芯片的硬件复位高有效；不要照搬 FT5446 的 ACTIVE_LOW。
+模块自行从 5V 产生触摸电源，本设备树不虚构可控电源。
+
+当前 out/.config 已内建 INPUT_EVDEV、I2C_IMX、TOUCHSCREEN_GOODIX 和
+TOUCHSCREEN_EDT_FT5X06，因此使用同配置的板端内核时仅需更新 DTB。
+若板端使用其他配置，需要合并 lcd.config 并编译部署内核。
+
+```sh
+# 主机
+cd /home/woody/alpha/woody/driver/lcd
+make touch_test dtb
+```
+
+将新 DTB 放到 U-Boot 实际加载的位置，复制 touch_test 到板端，然后重启。
+在板端执行：
+
+```sh
+dmesg | grep -Ei 'goodix|edt|ft5|touch|i2c'
+cat /proc/bus/input/devices
+# 找到 Goodix 或 EDT 触摸设备段落内的 Handlers=... eventN
+chmod +x ./touch_test
+./touch_test /dev/input/eventN  # 用实际编号替换 N，不要假设 event0
+```
+
+测试程序打印设备名、坐标范围和触摸事件，不修改 LCD 或独占输入设备。
+EV_ABS 的 code 47 为触点槽位、53/54 为 X/Y、57 为 tracking ID（-1 表示抬起），
+EV_KEY 的 code 330 为触摸按下状态。支持的坐标范围应为 X 0..1023、Y 0..599。
+驱动只有在值变化时才上报对应坐标，静止按压时不一定重复输出所有字段。
+
+若显示正常而触摸 probe 失败，先确认芯片版本、DTB 是否更新及 I2C 地址：FT 为
+0x38，GT 为 0x5d。不要在驱动工作时运行 i2cset、强制 i2cdump 或操作复位 GPIO。
+若设备存在但触摸无事件，检查 /proc/interrupts 对应中断是否随触摸增长。
+若坐标方向不符，可在触摸节点添加 touchscreen-inverted-x、touchscreen-inverted-y
+或 touchscreen-swapped-x-y 后重编译；交换轴时也应交换 size-x / size-y。
+触摸上报的是输入事件，fbcon 字符终端本身不会因此自动获得鼠标光标或点击功能。
+
+已上板确认 GT911（ID 911，version 1060）识别成功，注册为 Goodix Capacitive TouchScreen，
+当前输入节点为 /dev/input/event0。具体编号仍以 /proc/bus/input/devices 为准。
+
+### SNVS 复位引脚修正
+
+i.MX6ULL 的 iomuxc_snvs 必须使用 `MX6ULL_PAD_SNVS_TAMPER9__GPIO5_IO09`，
+其 mux/pad 偏移是 0x2c/0x70。不能使用 i.MX6UL 宏的 0x40/0x2cc；后者会导致
+`2290000.pinctrl: failed to get pin(16) name`，在进入 Goodix probe 前绑定即失败。
+遇到该错误请更新修正后的 DTB 并重启，无需因此重新编译内核。
+
+## 触摸描点 / 画线
+
+主机执行 `make touch_draw`，将生成的 `touch_draw` 复制到开发板，无需更换 DTB 或内核：
+
+```sh
+chmod +x ./touch_draw
+./touch_draw /dev/input/event0 /dev/fb0
+```
+
+使用实际 Goodix event 编号；目前板端为 event0。推荐从串口启动，启动前抬起所有手指。
+程序清屏为黑底，在触摸位置绘制白色圆点，滑动连接为连续轨迹，支持多指独立绘制。
+按 `c` 清屏，按 `q` 或 Ctrl+C 退出；按键无需回车。退出时保留绘图缓冲，恢复
+原 tty1 显示模式及启动终端的输入设置。若 tty1 原为文字模式，fbcon 恢复后会重画文字。
+程序会覆盖原 framebuffer 画面，不保存原画面；测试期间不要同时运行其他绘图程序。
+
+兼容 16/24/32bpp 真彩 framebuffer，按实际颜色位域、stride 和可见区域偏移写入。
+触摸坐标按内核上报的轴范围映射到 LCD，不额外旋转或反转；如位置不对应，应核对
+设备树坐标方向。程序支持 Type-B 多点触摸，发生事件丢失时退出，避免绘制错误连线。
+默认临时将 `/dev/tty1` 切到 KD_GRAPHICS，避免控制台光标/文字覆盖；正常退出、
+SIGINT/SIGTERM/SIGHUP 时恢复。若被 kill -9 或异常崩溃导致文字未恢复，可从串口执行
+`printf '\033[?25h' > /dev/tty1` 恢复光标；显示模式仍为 graphics 时需重启或用工具恢复
+KD_TEXT（单纯显示光标不能切换 KD_GRAPHICS）。
+
+已完成 ARM 交叉编译和主机绘图逻辑检查；实际描点效果需上板验证。

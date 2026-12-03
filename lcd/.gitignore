@@ -1,2 +1,4 @@
 /lcd_test
 /*.dtb
+/touch_test
+/touch_draw

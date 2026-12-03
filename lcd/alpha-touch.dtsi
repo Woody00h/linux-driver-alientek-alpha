@@ -1,0 +1,53 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/interrupt-controller/irq.h>
+
+/* 0: FT5446 (older modules); 1: GT911. Select the fitted controller. */
+#define ALPHA_TOUCH_GT911 1
+
+&i2c2 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&pinctrl_alpha_touch_i2c>;
+	clock-frequency = <100000>;
+	status = "okay";
+
+#if ALPHA_TOUCH_GT911
+	alpha_touch: touchscreen@5d {
+		compatible = "goodix,gt911";
+		reg = <0x5d>;
+		/* Goodix driver drives physical levels during address selection. */
+		reset-gpios = <&gpio5 9 GPIO_ACTIVE_HIGH>;
+		irq-gpios = <&gpio1 9 GPIO_ACTIVE_HIGH>;
+#else
+	alpha_touch: touchscreen@38 {
+		/* FT5446 uses the generic FT5x06 5-point register protocol. */
+		compatible = "edt,edt-ft5406";
+		reg = <0x38>;
+		reset-gpios = <&gpio5 9 GPIO_ACTIVE_LOW>;
+#endif
+		pinctrl-names = "default";
+		pinctrl-0 = <&pinctrl_alpha_touch_int &pinctrl_alpha_touch_reset>;
+		interrupt-parent = <&gpio1>;
+		interrupts = <9 IRQ_TYPE_EDGE_FALLING>;
+		touchscreen-size-x = <1024>;
+		touchscreen-size-y = <600>;
+	};
+};
+
+&iomuxc {
+	pinctrl_alpha_touch_i2c: alpha-touch-i2c-grp {
+		fsl,pins = <
+			MX6UL_PAD_UART5_TX_DATA__I2C2_SCL 0x4001b8b0
+			MX6UL_PAD_UART5_RX_DATA__I2C2_SDA 0x4001b8b0
+		>;
+	};
+	pinctrl_alpha_touch_int: alpha-touch-int-grp {
+		fsl,pins = <MX6UL_PAD_GPIO1_IO09__GPIO1_IO09 0x1b0b0>;
+	};
+};
+
+&iomuxc_snvs {
+	pinctrl_alpha_touch_reset: alpha-touch-reset-grp {
+		fsl,pins = <MX6ULL_PAD_SNVS_TAMPER9__GPIO5_IO09 0x1b0b0>;
+	};
+};
