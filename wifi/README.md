@@ -45,13 +45,15 @@ libnl 3.11 使用 `-D_GNU_SOURCE -include time.h` 兼容当前 GCC 的严格声�
 
 ```sh
 uname -r
-# 必须与 package/usr/share/alpha-wifi/kernel.release 一致。
+# 核对安装包内 lib/modules 下是否有当前内核版本的目录。
 tar -xzf alpha-wifi-arm.tar.gz -C /
 # 可选：depmod -a。脚本直接 insmod，不依赖模块索引。
 wifi-load.sh
 ```
 
 模块必须与板端实际运行内核的配置和符号版本匹配，不能只比较版本号。
+加载脚本按 `uname -r` 在 `/lib/modules` 下定位模块。对应目录不存在时，
+也支持放在 `/usr/lib/modules` 下，便于从主机部署到共享的 NFS 根目录。
 本包保留固件原目录结构，通过 aic_load_fw 的 aic_fw_path=/lib/firmware 参数
 设置路径；DC/DW 固件由无线驱动在其下的 aic8800DC/ 中查找。
 

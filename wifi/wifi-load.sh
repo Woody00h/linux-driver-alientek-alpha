@@ -1,8 +1,17 @@
 #!/bin/sh
 set -eu
 [ "$(id -u)" = 0 ] || { echo '请以 root 运行' >&2; exit 1; }
-KREL=$(cat /usr/share/alpha-wifi/kernel.release)
-[ "$(uname -r)" = "$KREL" ] || { echo "模块要求内核 $KREL，当前为 $(uname -r)" >&2; exit 1; }
+KREL=$(uname -r)
+MODDIR=/lib/modules/$KREL/extra
+if [ ! -d "$MODDIR" ] && [ -d "/usr$MODDIR" ]; then
+    MODDIR=/usr$MODDIR
+fi
+for module in aic_load_fw aic8800_fdrv; do
+    [ -d "/sys/module/$module" ] || [ -r "$MODDIR/$module.ko" ] || {
+        echo "当前内核 $KREL 缺少 Wi-Fi 模块 $MODDIR/$module.ko" >&2
+        exit 1
+    }
+done
 # usbfs 设备节点由 devtmpfs 提供，不依赖 udev 或 SCSI CD-ROM 支持。
 for dev in /sys/bus/usb/devices/*; do
     [ -f "$dev/idVendor" ] || continue
@@ -17,8 +26,8 @@ for dev in /sys/bus/usb/devices/*; do
             ;;
     esac
 done
-[ -d /sys/module/aic_load_fw ] || insmod "/lib/modules/$KREL/extra/aic_load_fw.ko" aic_fw_path=/lib/firmware
-[ -d /sys/module/aic8800_fdrv ] || insmod "/lib/modules/$KREL/extra/aic8800_fdrv.ko"
+[ -d /sys/module/aic_load_fw ] || insmod "$MODDIR/aic_load_fw.ko" aic_fw_path=/lib/firmware
+[ -d /sys/module/aic8800_fdrv ] || insmod "$MODDIR/aic8800_fdrv.ko"
 i=0
 while [ "$i" -lt 20 ]; do
     for net in /sys/class/net/*; do

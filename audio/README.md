@@ -192,3 +192,41 @@ mic5.pcm 录音正常，耳机回放两个声道均有声音；文件大小 9600
 板载单麦克风产生的是双声道相同内容，并非两个独立麦克风的立体声采集。
 LINE IN、喇叭输出及同时录放尚未完成板端验证。
 编译产物由本目录 .gitignore 排除。
+
+## BusyBox 开机自动初始化声卡
+
+`audio_start.sh` 按依赖顺序加载四个模块，跳过已加载模块，最多等待
+10 秒让声卡注册；按 `/proc/asound/card*/id` 查找 WM8960，自动确定编号，
+然后调用 `audio_setup.sh` 初始化耳机/喇叭路由。
+通过 NFS 部署时，可将脚本安装为 `/usr/sbin/audio-start`，四个模块放在
+`/usr/lib/modules/$(uname -r)/extra/alpha-audio/`。此时配置工具从
+`/home/audio_test` 读取，板上运行 `audio-start speaker` 即可启用喇叭。
+需保留匹配当前内核的模块、audio_setup.sh 和可执行的 audio_ctl。
+这个脚本不会播放测试音或运行诊断脚本；重复执行会恢复预设音量和路由。
+
+复制 audio_start.sh 到板端 /home/audio_test 后，先手动运行验证：
+
+```sh
+chmod +x /home/audio_test/audio_ctl
+sh /home/audio_test/audio_start.sh headphone
+```
+
+本工作区 rootfs 的 `/etc/inittab` 调用 `/etc/init.d/rcS`，该 rcS 没有遍历
+Sxx 脚本。因此只创建 S90audio 文件不会被执行。板端 root 备份 rcS 后，
+在其末尾追加一次（应位于 proc/sysfs/dev 挂载之后，且 /home/audio_test 已可用）：
+
+```sh
+cp -p /etc/init.d/rcS /etc/init.d/rcS.before-audio
+cat >> /etc/init.d/rcS <<'RC'
+
+# Load WM8960 and configure headphone output.
+if ! sh /home/audio_test/audio_start.sh headphone > /tmp/audio-start.log 2>&1; then
+    echo 'Audio initialization failed; see /tmp/audio-start.log' > /dev/console
+fi
+RC
+```
+
+使用喇叭时将启动行中的 headphone 换为 speaker。重启后查看
+`cat /tmp/audio-start.log`、`cat /proc/asound/cards` 和 `ls /dev/snd`。
+初始化失败只打印提示，不阻止系统继续启动。主机这里只做了脚本语法检查，
+实际加载模块和启动顺序需板端重启验证。

@@ -87,7 +87,8 @@ fail:
 	return -1;
 }
 
-static int transfer(int fd, void *data, unsigned int frames, int capture)
+static int transfer(int fd, void *data, unsigned int frames, int capture,
+		    int streaming)
 {
 	unsigned int done = 0;
 
@@ -102,7 +103,12 @@ static int transfer(int fd, void *data, unsigned int frames, int capture)
 
 		if (err == EINTR)
 			continue;
-		/* Fail visibly on XRUN: a successful test must contain no gaps. */
+		if (err == EPIPE && streaming) {
+			if (ioctl(fd, SNDRV_PCM_IOCTL_PREPARE) < 0)
+				return -1;
+			continue;
+		}
+		/* Audio tests still fail visibly on XRUN. */
 		if (err) {
 			errno = err;
 			return -1;
@@ -121,7 +127,7 @@ static void usage(const char *name)
 	fprintf(stderr,
 		"Usage:\n  %s tone DEVICE SECONDS [HZ [left|right|both]]\n"
 		"  %s record DEVICE FILE.pcm SECONDS\n"
-		"  %s play DEVICE FILE.pcm\n"
+		"  %s play DEVICE FILE.pcm (or - for streaming stdin)\n"
 		"DEVICE: /dev/snd/pcmC0D0p for output, pcmC0D0c for input\n"
 		"Format: raw S16_LE, 48000 Hz, stereo. Tone amplitude: 10%%.\n",
 		name, name, name);
@@ -149,7 +155,7 @@ int main(int argc, char **argv)
 	struct timespec start, end;
 	struct sigaction sa = { .sa_handler = stop_handler };
 	FILE *file = NULL;
-	int capture, tone, fd = -1, result = EXIT_FAILURE;
+	int capture, tone, streaming, fd = -1, result = EXIT_FAILURE;
 	const char *channel = "both";
 
 	if (argc < 2)
@@ -171,6 +177,7 @@ int main(int argc, char **argv)
 	} else if (strcmp(argv[1], "play") || argc != 4) {
 		goto bad_args;
 	}
+	streaming = !capture && !tone && !strcmp(argv[3], "-");
 	sigemptyset(&sa.sa_mask);
 	if (sigaction(SIGINT, &sa, NULL) || sigaction(SIGTERM, &sa, NULL)) {
 		perror("sigaction");
@@ -183,7 +190,7 @@ int main(int argc, char **argv)
 	}
 	if (!tone) {
 		/* Exclusive creation prevents accidental overwrite of a recording. */
-		file = fopen(argv[3], capture ? "wbx" : "rb");
+		file = streaming ? stdin : fopen(argv[3], capture ? "wbx" : "rb");
 		if (!file) {
 			perror("PCM file");
 			goto out;
@@ -197,7 +204,7 @@ int main(int argc, char **argv)
 		fflush(stdout);
 		while (warmup && !stopped) {
 			unsigned int frames = warmup < PERIOD ? warmup : PERIOD;
-			int n = transfer(fd, data, frames, 1);
+			int n = transfer(fd, data, frames, 1, 0);
 
 			if (n < 0) {
 				perror("PCM warm-up");
@@ -228,6 +235,8 @@ int main(int argc, char **argv)
 		} else {
 			size_t bytes = fread(data, 1, sizeof(data), file);
 			if (ferror(file)) {
+				if (stopped)
+					break;
 				perror("read file");
 				goto out;
 			}
@@ -251,7 +260,7 @@ int main(int argc, char **argv)
 				data[i * 4 + 3] = right >> 8;
 			}
 		}
-		transferred = transfer(fd, data, frames, capture);
+		transferred = transfer(fd, data, frames, capture, streaming);
 		if (transferred < 0) {
 			perror("PCM transfer (EPIPE means underrun/overrun)");
 			goto out;
@@ -281,7 +290,7 @@ int main(int argc, char **argv)
 	       stopped ? " (interrupted)" : "");
 	result = stopped ? 130 : EXIT_SUCCESS;
 out:
-	if (file && fclose(file)) {
+	if (file && file != stdin && fclose(file)) {
 		perror("close file");
 		result = EXIT_FAILURE;
 	}
