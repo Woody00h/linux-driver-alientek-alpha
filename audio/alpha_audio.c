@@ -5,15 +5,20 @@
 #include <linux/platform_device.h>
 #include <sound/pcm_params.h>
 #include <sound/soc.h>
+#include "wm8960.h"
 
-/* WM8960 SYSCLK selector; defined by sound/soc/codecs/wm8960.h. */
-#define ALPHA_WM8960_SYSCLK_MCLK 2
 #define ALPHA_MCLK 12288000
+#define ALPHA_WM8960_HPSEL_MASK GENMASK(3, 2)
+#define ALPHA_WM8960_HPSEL_JD3 GENMASK(3, 2)
+#define ALPHA_WM8960_HPSWEN BIT(6)
+#define ALPHA_WM8960_HPSWPOL BIT(5)
+#define ALPHA_WM8960_TOEN BIT(0)
 
 struct alpha_audio {
 	struct snd_soc_card card;
 	struct snd_soc_dai_link link;
 	struct snd_soc_dai_link_component cpu, codec, platform;
+	struct snd_soc_component *wm8960;
 };
 
 static int alpha_startup(struct snd_pcm_substream *s)
@@ -34,6 +39,8 @@ static int alpha_startup(struct snd_pcm_substream *s)
 
 static int alpha_link_init(struct snd_soc_pcm_runtime *rtd)
 {
+	struct alpha_audio *a = snd_soc_card_get_drvdata(rtd->card);
+	struct snd_soc_dai *codec_dai = snd_soc_rtd_to_codec(rtd, 0);
 	int ret;
 
 	/* SAI supplies MCLK1; WM8960 supplies BCLK and the shared TX LRCLK. */
@@ -41,8 +48,42 @@ static int alpha_link_init(struct snd_soc_pcm_runtime *rtd)
 				     ALPHA_MCLK, SND_SOC_CLOCK_OUT);
 	if (ret)
 		return ret;
-	return snd_soc_dai_set_sysclk(snd_soc_rtd_to_codec(rtd, 0),
-		ALPHA_WM8960_SYSCLK_MCLK, ALPHA_MCLK, SND_SOC_CLOCK_IN);
+	a->wm8960 = codec_dai->component;
+	return snd_soc_dai_set_sysclk(codec_dai, WM8960_SYSCLK_MCLK,
+				      ALPHA_MCLK, SND_SOC_CLOCK_IN);
+}
+
+static int alpha_jack_get(struct snd_kcontrol *ctl,
+			  struct snd_ctl_elem_value *value)
+{
+	struct alpha_audio *a = snd_soc_card_get_drvdata(snd_kcontrol_chip(ctl));
+	unsigned int reg = snd_soc_component_read(a->wm8960, WM8960_ADDCTL2);
+
+	value->value.integer.value[0] = !!(reg & ALPHA_WM8960_HPSWEN);
+	return 0;
+}
+
+static int alpha_jack_put(struct snd_kcontrol *ctl,
+			  struct snd_ctl_elem_value *value)
+{
+	struct alpha_audio *a = snd_soc_card_get_drvdata(snd_kcontrol_chip(ctl));
+	bool enable = value->value.integer.value[0];
+	int ret;
+
+	if (enable) {
+		/* PHONE insertion opens the contact, letting HP_JD pull high. */
+		ret = snd_soc_component_update_bits(a->wm8960, WM8960_ADDCTL4,
+			ALPHA_WM8960_HPSEL_MASK, ALPHA_WM8960_HPSEL_JD3);
+		if (ret < 0)
+			return ret;
+		ret = snd_soc_component_update_bits(a->wm8960, WM8960_ADDCTL1,
+			ALPHA_WM8960_TOEN, ALPHA_WM8960_TOEN);
+		if (ret < 0)
+			return ret;
+	}
+	return snd_soc_component_update_bits(a->wm8960, WM8960_ADDCTL2,
+			ALPHA_WM8960_HPSWEN | ALPHA_WM8960_HPSWPOL,
+			enable ? ALPHA_WM8960_HPSWEN : 0);
 }
 
 static const struct snd_soc_ops alpha_ops = {
@@ -57,6 +98,8 @@ static const struct snd_soc_dapm_widget alpha_widgets[] = {
 };
 
 static const struct snd_kcontrol_new alpha_controls[] = {
+	SOC_SINGLE_BOOL_EXT("Headphone Auto Switch", 0, alpha_jack_get,
+			    alpha_jack_put),
 	SOC_DAPM_PIN_SWITCH("Headphone"),
 	SOC_DAPM_PIN_SWITCH("Speaker"),
 	SOC_DAPM_PIN_SWITCH("Onboard Mic"),
@@ -115,6 +158,7 @@ static int alpha_probe(struct platform_device *pdev)
 	a->card.controls = alpha_controls;
 	a->card.num_controls = ARRAY_SIZE(alpha_controls);
 	a->card.fully_routed = true;
+	snd_soc_card_set_drvdata(&a->card, a);
 	ret = snd_soc_of_parse_card_name(&a->card, "model");
 	if (ret)
 		return ret;

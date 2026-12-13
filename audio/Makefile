@@ -1,5 +1,6 @@
 ifneq ($(KERNELRELEASE),)
 obj-m := alpha_audio.o
+ccflags-y += -I$(srctree)/sound/soc/codecs
 else
 KDIR ?= /home/woody/alpha/woody/linux-7.2.6/out
 ARCH ?= arm

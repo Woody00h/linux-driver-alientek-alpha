@@ -1,9 +1,9 @@
 #!/bin/sh
 # SPDX-License-Identifier: GPL-2.0
-# Usage: audio-start [headphone|speaker]
+# Usage: audio-start [headphone|speaker|auto]
 set -eu
 output=${1:-headphone}
-case "$output" in headphone|speaker) ;; *) echo 'Usage: audio_start.sh [headphone|speaker]' >&2; exit 2;; esac
+case "$output" in headphone|speaker|auto) ;; *) echo 'Usage: audio_start.sh [headphone|speaker|auto]' >&2; exit 2;; esac
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 tools_dir=$script_dir
 if [ ! -r "$tools_dir/audio_setup.sh" ]; then

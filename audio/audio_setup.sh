@@ -1,10 +1,10 @@
 #!/bin/sh
-# Usage: sh audio_setup.sh [ALSA-card-number] [headphone|speaker] [mic|line]
+# Usage: sh audio_setup.sh [ALSA-card-number] [headphone|speaker|auto] [mic|line]
 set -eu
 card=${1:-0}
 output=${2:-headphone}
 input=${3:-mic}
-case "$output" in headphone|speaker) ;; *) echo 'output: headphone|speaker' >&2; exit 1;; esac
+case "$output" in headphone|speaker|auto) ;; *) echo 'output: headphone|speaker|auto' >&2; exit 1;; esac
 case "$input" in mic|line) ;; *) echo 'input: mic|line' >&2; exit 1;; esac
 script_dir=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 if [ -x "$script_dir/audio_ctl" ]; then
@@ -16,9 +16,18 @@ else
     exit 1
 fi
 
-# Silence output before changing signal paths. Enable only the selected jack.
+# Check that the running module supports auto mode before changing the routes.
+if [ "$output" = auto ]; then
+    set_ctl 'Headphone Auto Switch' on
+fi
+
+# Silence output before changing signal paths.
 set_ctl 'Headphone Switch' off
 set_ctl 'Speaker Switch' off
+if [ "$output" != auto ]; then
+    # Older board modules have only the manual output controls.
+    set_ctl 'Headphone Auto Switch' off 2>/dev/null || :
+fi
 # These are raw register values, not percentages. DAC 255 = 0 dB;
 # headphone 110 = -11 dB. With the 10% tone, total level is about -31 dBFS.
 set_ctl 'Playback Volume' 255,255
@@ -71,9 +80,13 @@ else
     set_ctl 'Right Input Boost Mixer RINPUT2 Volume' 3
     set_ctl 'Line In Switch' on
 fi
-if [ "$output" = headphone ]; then
-    set_ctl 'Headphone Switch' on
-else
-    set_ctl 'Speaker Switch' on
-fi
+case "$output" in
+    headphone) set_ctl 'Headphone Switch' on ;;
+    speaker) set_ctl 'Speaker Switch' on ;;
+    auto)
+        # DAPM powers both paths so WM8960 can select the active output.
+        set_ctl 'Headphone Switch' on
+        set_ctl 'Speaker Switch' on
+        ;;
+esac
 echo "Configured card $card: $output / $input (start with low volume)"

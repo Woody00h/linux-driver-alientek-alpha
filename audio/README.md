@@ -9,7 +9,8 @@ SAI2 输出 12.288MHz MCLK，WM8960 为 BCLK/LRCLK 主设备，BCLK 为 1.536MHz
 设备树先把 PLL4_AUDIO_DIV 初始化为 786.432MHz，再由 SAI2 分频为 MCLK，
 避免沿用引导程序遗留的无效 PLL4 频率。
 SAI RX 默认同步到 TX 时钟引脚。设备树启用 shared-lrclk，支持单独录音。
-暂不提供其他采样率、自动耳机插拔切换或 WAV 文件解析。
+自动耳机切换由 WM8960 硬件处理。开机或手动执行 `audio-start auto` 后，
+插入耳机会切到耳机，拔出后切回扬声器。
 
 ## 原理图核对
 
@@ -29,7 +30,8 @@ SAI RX 默认同步到 TX 时钟引脚。设备树启用 shared-lrclk，支持�
 | 喇叭 | SPK_LP/LN、SPK_RP/RN 差分输出 |
 
 ADCLRC/GPIO1 经 R51 接 AUD_INT，并未接第二路 LRCLK；设置 gpio-cfg 将其作为
-GPIO。HP_JD 接 RINPUT3，本实现不启用硬件耳机检测，由脚本显式选输出。
+GPIO。HP_JD 接 RINPUT3/JD3，PHONE 插入时检测电平拉高。自动模式启用 WM8960
+的插拔去抖与输出切换，ALSA 同时开放两路，由检测电平选择当下的输出。
 SAI2 会占用 JTAG 引脚，I2C1 会占用 UART4 引脚。
 
 ## 文件与构建
@@ -200,7 +202,8 @@ LINE IN、喇叭输出及同时录放尚未完成板端验证。
 然后调用 `audio_setup.sh` 初始化耳机/喇叭路由。
 通过 NFS 部署时，可将脚本安装为 `/usr/sbin/audio-start`，四个模块放在
 `/usr/lib/modules/$(uname -r)/extra/alpha-audio/`。此时配置工具从
-`/home/audio_test` 读取，板上运行 `audio-start speaker` 即可启用喇叭。
+`/home/audio_test` 读取。板上可运行 `audio-start auto` 启用自动切换，
+也可用 `audio-start speaker` 或 `audio-start headphone` 固定一路。
 需保留匹配当前内核的模块、audio_setup.sh 和可执行的 audio_ctl。
 这个脚本不会播放测试音或运行诊断脚本；重复执行会恢复预设音量和路由。
 
@@ -226,7 +229,8 @@ fi
 RC
 ```
 
-使用喇叭时将启动行中的 headphone 换为 speaker。重启后查看
+需要开机自动切换时，将启动行改为 `/usr/sbin/audio-start auto`；固定使用
+喇叭时用 `speaker`。重启后查看
 `cat /tmp/audio-start.log`、`cat /proc/asound/cards` 和 `ls /dev/snd`。
 初始化失败只打印提示，不阻止系统继续启动。主机这里只做了脚本语法检查，
 实际加载模块和启动顺序需板端重启验证。
